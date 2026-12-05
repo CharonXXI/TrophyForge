@@ -1,0 +1,22 @@
+__pycache__/
+*.pyc
+build/
+dist/
+.venv/
+venv/
+.DS_Store
+._*
+*.log
+.pytest_cache/
+
+# Jamais de données personnelles ni de trophées dans le dépôt
+Trophees Stock/
+Ma PS3/
+Pour PS3/
+Depuis PS3/
+Sauvegardes PS3/
+_sauvegardes_ps3/
+_sauvegardes_trophees/
+NPWR*_00/
+xRegistry.sys
+*.rar
