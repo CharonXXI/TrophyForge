@@ -47,6 +47,30 @@ jobs:
         run: pip install -r requirements.txt pyinstaller
       - name: Compilation
         run: pyinstaller --noconfirm TrophyForge.spec
+      - name: Test de démarrage (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          TROPHYFORGE_HOME: ${{ runner.temp }}\tfhome
+        run: |
+          $p = Start-Process -FilePath "dist\TrophyForge\TrophyForge.exe" -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) { Write-Error "L'app s'est fermée au démarrage (code $($p.ExitCode))"; exit 1 }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "OK : l'app tourne toujours après 20 s"
+      - name: Test de démarrage (macOS)
+        if: runner.os == 'macOS'
+        env:
+          QT_QPA_PLATFORM: offscreen
+          TROPHYFORGE_HOME: ${{ runner.temp }}/tfhome
+        run: |
+          "dist/Trophy Forge.app/Contents/MacOS/TrophyForge" &
+          PID=$!
+          sleep 20
+          kill -0 $PID || { echo "L'app s'est fermée au démarrage"; exit 1; }
+          kill $PID
+          echo "OK : l'app tourne toujours après 20 s"
       - name: Archive Windows
         if: runner.os == 'Windows'
         shell: pwsh
