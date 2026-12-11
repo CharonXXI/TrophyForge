@@ -1031,6 +1031,25 @@ class PS3Explorer(QWidget):
         self.go(self.path)
 
 
+def confirm_list(parent, title: str, lines: list[str], question: str, shown: int = 8) -> bool:
+    """Demande Oui/Non sur une liste. Au-delà de `shown` lignes, la fin passe dans « Afficher les détails »
+    pour que la fenêtre ne dépasse jamais de l'écran (et que les boutons restent visibles)."""
+    box = QMessageBox(parent)
+    box.setWindowTitle(APP_NAME)
+    box.setIcon(QMessageBox.Question)
+    box.setText(f"<b>{title}</b>")
+    head = lines[:shown]
+    more = len(lines) - len(head)
+    box.setInformativeText("\n".join(f"• {l}" for l in head)
+                           + (f"\n… et {more} autre(s) : clique « Afficher les détails »." if more else "")
+                           + f"\n\n{question}")
+    if more:
+        box.setDetailedText("\n".join(lines))
+    box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+    box.setDefaultButton(QMessageBox.Yes)
+    return box.exec() == QMessageBox.Yes
+
+
 class MyGamesTab(QWidget):
     """« Mes jeux » : tous les jeux du profil de la PS3 (trophées + sauvegardes) au même endroit."""
 
@@ -1227,9 +1246,9 @@ class MyGamesTab(QWidget):
         if not sel:
             QMessageBox.information(self, APP_NAME, "Sélectionne les jeux à envoyer.")
             return
-        if QMessageBox.question(self, APP_NAME, "Envoyer sur la PS3 :\n- " + "\n- ".join(
-                f"{os.path.basename(p)} — dates {self._dates_of(p)}" for p in sel) + "\n\nC'est bien la bonne version ?"
-                ) != QMessageBox.Yes:
+        lines = [f"{self._title_of(p)} — {self._dates_of(p)}" for p in sel]
+        if not confirm_list(self, f"Envoyer {len(sel)} jeu(x) sur la PS3 ?", lines,
+                            "Vérifie les dates : c'est bien la bonne version ?"):
             return
         win = self.dlg.parent()
         if win.ts and win.edited and win.ts.folder in sel:
@@ -1302,6 +1321,13 @@ class MyGamesTab(QWidget):
             QMessageBox.critical(self, APP_NAME, f"Erreur : {e}")
             return
         QMessageBox.information(self, APP_NAME, f"Sauvegarde {sv} remise sur la PS3.")
+
+    @staticmethod
+    def _title_of(p: str) -> str:
+        try:
+            return TrophySet.load(p).title or os.path.basename(p)
+        except Exception:
+            return os.path.basename(p)
 
     @staticmethod
     def _dates_of(p: str) -> str:
@@ -2626,6 +2652,10 @@ def main():
         faulthandler.enable(open(log, "a", encoding="utf-8"))
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+    tr = QTranslator(app)  # boutons standard en français (Oui, Non, Annuler, Afficher les détails…)
+    if tr.load(QLocale(QLocale.French), "qtbase", "_", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+        app.installTranslator(tr)
     apply_theme(app, QSettings("Obol", "TrophyForge").value("theme", "xmb"))
     icon = os.path.join(HERE, "icon.png")
     if os.path.exists(icon):
