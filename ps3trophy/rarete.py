@@ -205,6 +205,21 @@ def extract_flags(raw_html: str, names: dict[int, str], slug_map: dict[str, int]
     out: dict[int, dict] = {}
     by_name = {_norm(n): tid for tid, n in names.items() if n}
     blocks = re.split(r'(?=<div class="guide_trophy")', raw_html) if "guide_trophy" in raw_html else []
+    rows = [] if blocks else list_entries(raw_html)
+    if rows:
+        # page liste (PSNProfiles…) : on ne lit QUE les lignes du tableau des trophées, jamais la
+        # barre latérale (sujets du forum, commentaires) qui parle parfois d'un autre problème
+        pos = map_by_position(rows, names) or {}
+        for e in rows:
+            tid = by_name.get(_norm(e["title"]), pos.get(e["slug"]))
+            if tid is None:
+                continue
+            seg = _marked(re.split(r"(?i)</tr>", e["html"])[0]).replace("¦", " ")  # la ligne seule
+            u = UNOBTAINABLE.search(seg)
+            if u:
+                out[tid] = {"online": False, "unobtainable": True,
+                            "note": re.sub(r"\s+", " ", seg[max(0, u.start() - 60):u.end() + 60]).strip()}
+        return out
     if not blocks:
         # texte brut ou autre site : un bloc = d'un nom de trophée au suivant
         marked = _marked(raw_html)

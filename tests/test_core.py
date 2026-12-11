@@ -130,3 +130,15 @@ def test_resign_round_trip(tmp_path):
     ts.save(backup=False)
     assert all(PFD(str(dst)).verify().values())
     assert [t.time for t in TrophySet.load(str(dst)).trophies] == before
+
+
+def test_flags_ignore_psnprofiles_sidebar():
+    """Un sujet du forum dans la barre latérale ne doit pas rendre le platine « impossible »."""
+    from ps3trophy.rarete import extract_flags
+    names = {0: "Platinum", 1: "First"}
+    rows = "".join(f'<tr><td><a class="title" href="/trophy/1-x/{i + 1}-t">{n}</a></td><td>5.0%</td></tr>'
+                   for i, n in names.items())
+    page = f"<table>{rows}</table><div>3 replies blur platinum unobtainable if you didn't create an account</div>"
+    assert extract_flags(page, names) == {}
+    bad = page.replace(">First</a></td><td>", ">First</a></td><td>Now unobtainable, servers closed ")
+    assert list(extract_flags(bad, names)) == [1]
