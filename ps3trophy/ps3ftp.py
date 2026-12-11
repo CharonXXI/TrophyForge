@@ -60,6 +60,45 @@ def find_ps3(port: int = 21, timeout: float = 0.35, base: str | None = None) -> 
     return sorted(found, key=lambda r: (not ps3.search(r[1]), [int(x) for x in r[0].split(".")]))
 
 
+class _PatientFTP(ftplib.FTP):
+    """Le serveur FTP de webMAN n'a que quelques connexions de données : quand on enchaîne beaucoup
+    de petits fichiers, il répond parfois « 421 Could not create socket » ou « 425 ». Rien n'a encore
+    été transféré à ce moment-là : on attend un peu (au besoin on se reconnecte) et on réessaie."""
+    tries = 6
+
+    def ntransfercmd(self, cmd, rest=None):
+        import time
+        for k in range(self.tries):
+            try:
+                return super().ntransfercmd(cmd, rest)
+            except (ftplib.error_temp, OSError, EOFError) as e:
+                if k == self.tries - 1 or (isinstance(e, ftplib.error_temp) and str(e)[:3] not in ("421", "425", "426")):
+                    raise
+                time.sleep(0.8 * (k + 1))
+                if str(e).startswith("421") or not isinstance(e, ftplib.error_temp):
+                    self._relogin()
+
+    def _relogin(self):
+        cwd = getattr(self, "_last_cwd", None)
+        try:
+            self.close()
+        except Exception:
+            pass
+        ftplib.FTP.connect(self, self._host_port[0], self._host_port[1], timeout=self._tmo)
+        self.login()
+        self.set_pasv(True)
+        if cwd:
+            try:
+                super().cwd(cwd)
+            except ftplib.all_errors:
+                pass
+
+    def cwd(self, dirname):
+        r = super().cwd(dirname)
+        self._last_cwd = dirname if dirname.startswith("/") else None
+        return r
+
+
 class PS3FTP:
     def __init__(self, host: str, port: int = 21, timeout: float = 60):
         self.host, self.port, self.timeout = host.strip(), port, timeout
@@ -67,7 +106,8 @@ class PS3FTP:
         self._open()
 
     def _open(self):
-        self.ftp = ftplib.FTP()
+        self.ftp = _PatientFTP()
+        self.ftp._host_port, self.ftp._tmo = (self.host, self.port), self.timeout
         self.ftp.connect(self.host, self.port, timeout=self.timeout)
         self.ftp.login()  # anonyme, comme webMAN / multiMAN
         self.ftp.set_pasv(True)

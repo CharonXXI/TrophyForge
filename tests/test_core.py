@@ -142,3 +142,36 @@ def test_flags_ignore_psnprofiles_sidebar():
     assert extract_flags(page, names) == {}
     bad = page.replace(">First</a></td><td>", ">First</a></td><td>Now unobtainable, servers closed ")
     assert list(extract_flags(bad, names)) == [1]
+
+
+def test_ftp_retries_busy_data_socket(tmp_path):
+    """webMAN répond parfois « 421 Could not create socket » : l'envoi doit réessayer tout seul."""
+    import threading
+    from pyftpdlib.authorizers import DummyAuthorizer
+    from pyftpdlib.handlers import FTPHandler
+    from pyftpdlib.servers import FTPServer
+    from ps3trophy import ps3ftp
+    a = DummyAuthorizer()
+    a.add_anonymous(str(tmp_path), perm="elradfmwMT")
+    fails = {"n": 2}
+
+    class H(FTPHandler):
+        authorizer = a
+
+        def ftp_PASV(self, line):
+            if fails["n"]:
+                fails["n"] -= 1
+                return self.respond("421 Could not create socket")
+            return super().ftp_PASV(line)
+    srv = FTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, kwargs={"timeout": 0.1}, daemon=True).start()
+    try:
+        f = ps3ftp.PS3FTP("127.0.0.1", srv.address[1], timeout=5)
+        src = tmp_path / "a.bin"
+        src.write_bytes(b"x" * 1000)
+        f.ftp.mkd("/dev_hdd0")
+        f.upload_file(str(src), "/dev_hdd0/b.bin")
+        f.close()
+        assert (tmp_path / "dev_hdd0" / "b.bin").read_bytes() == b"x" * 1000 and fails["n"] == 0
+    finally:
+        srv.close_all()
