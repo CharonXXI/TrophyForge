@@ -1534,7 +1534,7 @@ class FTPDialog(QDialog):
                 try:
                     self.ps3_acc = f.account_ids()
                 except Exception:
-                    self.ps3_acc = {}
+                    self.ps3_acc = None  # xRegistry illisible (PS3 en train de redémarrer…) : on ne conclut rien
         except Exception as e:
             self._set_led(False)
             self._say(f"Connexion impossible : {e}\nVérifie l'IP (ou « Chercher ma PS3 ») et que le FTP est actif.")
@@ -1545,8 +1545,12 @@ class FTPDialog(QDialog):
         self.profile.blockSignals(True)
         self.profile.clear()
         for p, nm in sorted(names.items()):
-            acc = self.ps3_acc.get(p)
-            self.profile.addItem((f"{p} — {nm}" if nm else p) + (f"  (compte {acc})" if acc else "  (pas de compte PSN)"), p)
+            if self.ps3_acc is None:
+                extra = "  (compte PSN non lu, reconnecte-toi)"
+            else:
+                acc = self.ps3_acc.get(p)
+                extra = f"  (compte {acc})" if acc else "  (aucun compte PSN enregistré sur ce profil)"
+            self.profile.addItem((f"{p} — {nm}" if nm else p) + extra, p)
         want = self.settings.value("user", "00000001")
         i = self.profile.findData(want)
         if i >= 0:
@@ -1721,7 +1725,7 @@ class FTPDialog(QDialog):
                                         + f"\nOuvre-les et enregistre-les ({tfp.MOD}+S) avant l'envoi. Envoyer quand même ?"
                                         ) != QMessageBox.Yes:
             return
-        acc = getattr(self, "ps3_acc", {}).get(prof)
+        acc = (getattr(self, "ps3_acc", None) or {}).get(prof)
         if not pfdmod.CONSOLE_ID and QMessageBox.question(
                 self, APP_NAME, "L'IDPS de la console n'est pas réglé : la PS3 refusera d'afficher ces sets "
                 "(signature incomplète). Envoyer quand même ?") != QMessageBox.Yes:
