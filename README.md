@@ -20,6 +20,10 @@ Trophy Forge reprend le principe de [PS3TrophyIsGood](https://github.com/darkaut
 |---|---|
 | ![Ma PS3](docs/img/ma_ps3.png) | ![Explorateur](docs/img/explorateur.png) |
 
+**Infos en ligne** sur 007 Legends : PSTHC signale que le platine n'est plus faisable (serveurs fermés), PSNProfiles fournit la rareté des 51 trophées. Le ⛔ apparaît ensuite dans l'éditeur et la bibliothèque.
+
+![Infos en ligne PSTHC / PSNProfiles](docs/img/en_ligne.png)
+
 > **À lire avant tout.** Trophy Forge sert à gérer **ta collection hors ligne** sur ta propre console jailbreakée. Il n'envoie rien au PlayStation Network et n'aide pas à le faire : dès qu'un profil se synchronise avec le PSN, Sony remplace les listes de la console par celles de ses serveurs. Modifier ses trophées est contraire aux conditions d'utilisation de Sony ; tu l'utilises à tes risques.
 
 ---
