@@ -46,6 +46,7 @@ Les captures sont faites avec de vrais sets de trophées (007 Legends, Uncharted
 27. [Explorateur PS3](#27-explorateur-ps3)
 28. [ID console (IDPS)](#28-id-console-idps)
 29. [Sauvegarde complète du profil](#29-sauvegarde-complète-du-profil)
+30. [Mode hors ligne : préparer sans la PS3](#30-mode-hors-ligne--préparer-sans-la-ps3)
 
 ---
 
@@ -444,3 +445,27 @@ L'app le **vérifie** sur un set créé par la console elle-même : le bouton af
 ![Sauvegarde du profil](img/guide/37_sauvegarde_profil.png)
 
 Copie tout le profil de la console (trophées, sauvegardes, nom du profil, plus `xRegistry.sys`) dans `Sauvegardes PS3/profil_0000000X_date/`. À faire **avant** de grosses modifications : tout pourra être remis tel quel.
+
+## 30. Mode hors ligne : préparer sans la PS3
+
+Pas besoin que la PS3 soit allumée pour préparer tes jeux. Si **Ma PS3** n'arrive pas à se connecter (ou si aucune adresse n'est renseignée), l'app passe en **mode hors ligne** (pastille rouge, « · hors ligne » à côté du profil) et travaille sur les copies de ta dernière connexion :
+
+![Mode hors ligne](img/guide/39_hors_ligne.png)
+
+Ce qui marche hors ligne :
+- **✎ Ouvrir / dater**, platine instantané, dates cohérentes… (l'éditeur ne dépend pas de la console) ;
+- **＋ Ajouter un jeu du stock…** : le jeu apparaît en **⬆ pas encore sur la PS3** ;
+- **✔ Re-signer pour ma PS3** : adapte les jeux sélectionnés au compte, au profil et à l'IDPS mémorisés lors de la dernière connexion (sans la console) ;
+- **Copier sur clé USB…**, **Ouvrir le dossier**, la case *Objectif platine*.
+
+![Re-signature hors ligne](img/guide/41_resigner.png)
+
+Ce qui demande la console : Actualiser, Envoyer, Redémarrer, les saves (l'app le dit si tu cliques dessus).
+
+**À la prochaine connexion**, tous les jeux préparés (✎ modifiés et ⬆ nouveaux) sont listés avec leurs dates, et l'app propose de les envoyer d'un coup :
+
+![Envoi à la connexion](img/guide/40_envoi_a_la_connexion.png)
+
+**Oui** les envoie (re-signature, copie de sécurité, inscription dans l'index, comme au [§ 23](#23-envoyer-sur-la-ps3)), **Non** les garde en attente : ils ne sont jamais écrasés par l'actualisation tant qu'ils ne sont pas envoyés.
+
+> Il faut s'être connecté **au moins une fois** au profil : c'est là que l'app mémorise son nom, son compte PSN et la liste des jeux déjà sur la console.

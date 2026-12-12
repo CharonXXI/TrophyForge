@@ -797,6 +797,19 @@ def hub_dirs(profile: str) -> dict:
     return d
 
 
+def hub_meta(profile: str) -> dict:
+    try:
+        return json.load(open(hub_dirs(profile)["meta"], encoding="utf-8"))
+    except Exception:
+        return {"objectifs": [], "sync": {}}
+
+
+def hub_meta_update(profile: str, **kw):
+    m = hub_meta(profile)
+    m.update(kw)
+    json.dump(m, open(hub_dirs(profile)["meta"], "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+
+
 def set_hash(folder: str) -> str:
     import hashlib
     h = hashlib.sha1()
@@ -1086,7 +1099,8 @@ class MyGamesTab(QWidget):
             r1.addWidget(b)
         v.addLayout(r1)
         r2 = QHBoxLayout()
-        for txt, fn in (("＋ Ajouter un jeu du stock…", self.add_from_stock),
+        for txt, fn in (("✔ Re-signer pour ma PS3", self.resign_selected),
+                        ("＋ Ajouter un jeu du stock…", self.add_from_stock),
                         ("Copier sur clé USB…", self.to_usb),
                         ("Sauvegarder les saves du jeu", self.backup_saves),
                         ("Restaurer une save…", self.restore_save),
@@ -1113,9 +1127,65 @@ class MyGamesTab(QWidget):
         d = self.dirs()
         json.dump(m, open(d["meta"], "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
+    def _online(self, what: str) -> bool:
+        if self.dlg.connected:
+            return True
+        QMessageBox.information(self, APP_NAME, f"Hors ligne : {what} demande la PS3 allumée et connectée.\n\n"
+                                "Tu peux continuer à préparer tes jeux (Ouvrir / dater, Ajouter du stock, Re-signer) : "
+                                "ils te seront proposés à l'envoi à la prochaine connexion.")
+        return False
+
+    def pending(self) -> list[str]:
+        """Jeux préparés sur l'ordinateur et pas encore sur la PS3 (modifiés ou nouveaux)."""
+        out = []
+        for i in range(self.tree.topLevelItemCount()):
+            it = self.tree.topLevelItem(i)
+            if it.data(0, Qt.UserRole) and it.text(4)[:1] in ("✎", "⬆"):
+                out.append(it.data(0, Qt.UserRole))
+        return out
+
+    def offer_pending_then_refresh(self):
+        todo = self.pending()
+        if todo and self.dlg.connected:
+            self.tree.clearSelection()
+            for i in range(self.tree.topLevelItemCount()):
+                it = self.tree.topLevelItem(i)
+                it.setSelected(it.data(0, Qt.UserRole) in todo)
+            self.send_selected(title=f"{len(todo)} jeu(x) préparé(s) attendent d'être envoyés. Les envoyer maintenant ?")
+        self.refresh()
+
+    def resign_selected(self):
+        """Adapte et re-signe les jeux choisis pour le compte, le profil et la console (IDPS), sans la PS3."""
+        sel = self._sel()
+        if not sel:
+            QMessageBox.information(self, APP_NAME, "Sélectionne les jeux à re-signer.")
+            return
+        prof, acc = self.dlg.profile_id(), self.dlg.known_account()
+        if not acc:
+            QMessageBox.information(self, APP_NAME, "Compte PSN inconnu pour ce profil : connecte-toi une fois à la PS3, "
+                                    "ou renseigne-le dans l'éditeur (Avancé → Adapter ce set à mon compte…).")
+            return
+        if not pfdmod.CONSOLE_ID and QMessageBox.question(
+                self, APP_NAME, "L'ID console (IDPS) n'est pas renseigné : la signature sera incomplète. Continuer ?") \
+                != QMessageBox.Yes:
+            return
+        done, err = 0, []
+        for p in sel:
+            try:
+                ts = TrophySet.load(p)
+                ts.adopt(acc, prof)
+                ts.save(backup=True)
+                done += 1
+            except Exception as e:
+                err.append(f"{os.path.basename(p)} : {e}")
+        self.fill()
+        QMessageBox.information(self, APP_NAME, f"{done} jeu(x) re-signé(s) pour le compte {acc}, profil {prof}"
+                                + (" et ta console" if pfdmod.CONSOLE_ID else "") + "."
+                                + ("\n\nErreurs :\n" + "\n".join(err) if err else "")
+                                + ("" if self.dlg.connected else "\n\nIls seront proposés à l'envoi à la prochaine connexion."))
+
     def refresh(self):
-        if not self.dlg.connected:
-            QMessageBox.information(self, APP_NAME, "Connecte-toi d'abord à la PS3 (en haut).")
+        if not self._online("l'actualisation"):
             return
         prof, d, m = self.dlg.profile_id(), self.dirs(), self._meta()
         pd = QProgressDialog("Lecture de la PS3…", None, 0, max(len(self.dlg.remote_sets), 1), self)
@@ -1241,13 +1311,15 @@ class MyGamesTab(QWidget):
         win.raise_()
         win.activateWindow()
 
-    def send_selected(self):
+    def send_selected(self, title: str = ""):
+        if not self._online("l'envoi"):
+            return
         sel = self._sel()
         if not sel:
             QMessageBox.information(self, APP_NAME, "Sélectionne les jeux à envoyer.")
             return
         lines = [f"{self._title_of(p)} — {self._dates_of(p)}" for p in sel]
-        if not confirm_list(self, f"Envoyer {len(sel)} jeu(x) sur la PS3 ?", lines,
+        if not confirm_list(self, title or f"Envoyer {len(sel)} jeu(x) sur la PS3 ?", lines,
                             "Vérifie les dates : c'est bien la bonne version ?"):
             return
         win = self.dlg.parent()
@@ -1265,7 +1337,7 @@ class MyGamesTab(QWidget):
     def add_from_stock(self):
         d = self.dirs()
         if not d:
-            QMessageBox.information(self, APP_NAME, "Connecte-toi d'abord à la PS3.")
+            QMessageBox.information(self, APP_NAME, "Choisis d'abord un profil (connecte-toi une fois à la PS3).")
             return
         win = self.dlg.parent()
         win.open_library(out_dir=d["trophees"])
@@ -1281,6 +1353,8 @@ class MyGamesTab(QWidget):
         return sorted(set(out))
 
     def backup_saves(self):
+        if not self._online("la copie des saves"):
+            return
         saves = self._save_for()
         if not saves:
             QMessageBox.information(self, APP_NAME, "Sélectionne un jeu qui a une sauvegarde (colonne Sauvegarde).")
@@ -1298,7 +1372,7 @@ class MyGamesTab(QWidget):
 
     def restore_save(self):
         d = self.dirs()
-        if not d:
+        if not d or not self._online("la restauration d'une save"):
             return
         src = QFileDialog.getExistingDirectory(self, "Sauvegarde à remettre sur la PS3 (dossier daté)", d["saves"])
         if not src:
@@ -1492,6 +1566,8 @@ class FTPDialog(QDialog):
         self._fill_local()
         if self.ip.text():
             QTimer.singleShot(100, self._connect)
+        else:
+            QTimer.singleShot(100, self._go_offline)
 
     def _ftp(self):
         from .ps3ftp import PS3FTP
@@ -1537,9 +1613,11 @@ class FTPDialog(QDialog):
                     self.ps3_acc = None  # xRegistry illisible (PS3 en train de redémarrer…) : on ne conclut rien
         except Exception as e:
             self._set_led(False)
-            self._say(f"Connexion impossible : {e}\nVérifie l'IP (ou « Chercher ma PS3 ») et que le FTP est actif.")
+            self._go_offline(f"Connexion impossible : {e}\nVérifie l'IP (ou « Chercher ma PS3 ») et que le FTP est actif.")
             return
         self._set_led(True)
+        for p, nm in names.items():  # mémorisé pour le mode hors ligne
+            hub_meta_update(p, nom=nm or "", **({"compte": self.ps3_acc[p]} if self.ps3_acc and self.ps3_acc.get(p) else {}))
         self.settings.setValue("ps3_ip", self.ip.text().strip())
         self.settings.setValue("ps3_port", self.port.value())
         self.profile.blockSignals(True)
@@ -1560,7 +1638,7 @@ class FTPDialog(QDialog):
         self._check_idps()
         self.games.fill()
         if self.tabs.currentWidget() is self.games and self.remote_sets:
-            QTimer.singleShot(50, self.games.refresh)
+            QTimer.singleShot(50, self.games.offer_pending_then_refresh)
         if self.tabs.currentWidget() is self.explorer:
             self.explorer.go(self.explorer.path)
 
@@ -1629,6 +1707,40 @@ class FTPDialog(QDialog):
         QMessageBox.information(self, APP_NAME, "IDPS enregistré" + (" et vérifié ✓." if res else
                                 " (pas encore vérifiable : lance un jeu une fois sur ce profil)."))
 
+    def _go_offline(self, why: str = ""):
+        """Pas de PS3 : on travaille sur les copies de « Ma PS3 ». Tout ce qui est préparé sera proposé à
+        l'envoi à la prochaine connexion."""
+        profs = sorted(n[7:] for n in os.listdir(HUB_ROOT) if n.startswith("Profil ")
+                       and os.path.isdir(os.path.join(HUB_ROOT, n))) if os.path.isdir(HUB_ROOT) else []
+        self.profile.blockSignals(True)
+        self.profile.clear()
+        for p in profs:
+            m = hub_meta(p)
+            label = f"{p} — {m['nom']}" if m.get("nom") else p
+            label += f"  (compte {m['compte']})" if m.get("compte") else ""
+            self.profile.addItem(label + "  · hors ligne", p)
+        i = self.profile.findData(self.settings.value("user", "00000001"))
+        if i >= 0:
+            self.profile.setCurrentIndex(i)
+        self.profile.blockSignals(False)
+        self._load_remote()
+        if self.profile_id():
+            self.games.info.setText(f"⚡ Hors ligne · profil {self.profile_id()} : copies de ta dernière connexion "
+                                    f"({hub_dirs(self.profile_id())['base']}). Modifie, ajoute, re-signe : "
+                                    "l'envoi te sera proposé dès que la PS3 sera connectée.")
+        if profs:
+            self._say((why + "\n" if why else "") + "Mode hors ligne : prépare et re-signe tes jeux dans « Mes jeux ». "
+                      "Ils te seront proposés à l'envoi dès que la PS3 sera connectée.")
+        else:
+            self._say(why or "PS3 non connectée.")
+
+    def known_account(self) -> str:
+        """Compte PSN du profil choisi : lu sur la PS3, sinon celui mémorisé à la dernière connexion."""
+        prof = self.profile_id()
+        if getattr(self, "ps3_acc", None) and self.ps3_acc.get(prof):
+            return self.ps3_acc[prof]
+        return hub_meta(prof).get("compte") or self.settings.value("account", "") or ""
+
     def profile_id(self) -> str:
         return self.profile.currentData() or self.profile.currentText().split(" ")[0]
 
@@ -1690,6 +1802,13 @@ class FTPDialog(QDialog):
         prof = self.profile_id()
         if not prof:
             return
+        if not self.connected:  # hors ligne : dernière liste connue de la PS3
+            m = hub_meta(prof)
+            self.remote_sets = set(m.get("sur_ps3") or m.get("sync", {}).keys())
+            self.remote.clear()
+            self._fill_local()
+            self.games.fill()
+            return
         try:
             with self._ftp() as f:
                 sets = f.trophy_sets(prof)
@@ -1697,6 +1816,7 @@ class FTPDialog(QDialog):
             self._say(f"Erreur : {e}")
             return
         self.remote_sets = set(sets)
+        hub_meta_update(prof, sur_ps3=sorted(sets))
         self.remote.clear()
         cache = {}
         try:

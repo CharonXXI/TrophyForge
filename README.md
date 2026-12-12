@@ -191,6 +191,8 @@ Ouvre la **collection de trophées**, profil **hors ligne**. Le jeu y est, avec 
 
 > Le **[guide des fonctions](docs/GUIDE.md)** détaille chacune d'elles avec une capture d'écran. Résumé :
 
+> **Nouveau : mode hors ligne.** PS3 éteinte, *Ma PS3* travaille sur les copies de ta dernière connexion : tu dates, ajoutes et re-signes tes jeux, et l'app propose de tout envoyer à la prochaine connexion ([détails](docs/GUIDE.md#30-mode-hors-ligne--préparer-sans-la-ps3)).
+
 ### Éditeur (fenêtre principale)
 - **Fichier → Ouvrir** un dossier `NPWRxxxxx_00`, ou glisse-le dans la fenêtre.
 - **Double-clic** sur un trophée : le débloquer ou le verrouiller. Le platine suit automatiquement (il ne tombe qu'avec tous les trophées du jeu de base ; les DLC ne comptent pas).
