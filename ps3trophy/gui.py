@@ -2497,6 +2497,7 @@ class MainAPP(QMainWindow):
                            f"(sur {len(self.ts.trophies)}). Vérifie que chaque ligne correspond bien :"))
         tree = QTreeWidget()
         tree.setHeaderLabels(["ID", "Actuel", "Français (PSTHC)"])
+        tree.setRootIsDecorated(False)
         tree.setWordWrap(True)
         for t, (n, de) in rows:
             it = QTreeWidgetItem([f"{t.id:03d}", f"{t.name}\n{t.detail}", f"{n}\n{de}"])

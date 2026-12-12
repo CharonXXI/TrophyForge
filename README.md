@@ -24,6 +24,8 @@ Trophy Forge reprend le principe de [PS3TrophyIsGood](https://github.com/darkaut
 
 ![Infos en ligne PSTHC / PSNProfiles](docs/img/en_ligne.png)
 
+📖 **[Guide complet des fonctions, avec une capture pour chacune](docs/GUIDE.md)** : éditeur, dates cohérentes, traduction, platine instantané, bibliothèque, envoi sur la PS3, explorateur, sauvegardes…
+
 > **À lire avant tout.** Trophy Forge sert à gérer **ta collection hors ligne** sur ta propre console jailbreakée. Il n'envoie rien au PlayStation Network et n'aide pas à le faire : dès qu'un profil se synchronise avec le PSN, Sony remplace les listes de la console par celles de ses serveurs. Modifier ses trophées est contraire aux conditions d'utilisation de Sony ; tu l'utilises à tes risques.
 
 ---
@@ -186,6 +188,8 @@ Ouvre la **collection de trophées**, profil **hors ligne**. Le jeu y est, avec 
 ---
 
 ## 6. Toutes les fonctions de l'app
+
+> Le **[guide des fonctions](docs/GUIDE.md)** détaille chacune d'elles avec une capture d'écran. Résumé :
 
 ### Éditeur (fenêtre principale)
 - **Fichier → Ouvrir** un dossier `NPWRxxxxx_00`, ou glisse-le dans la fenêtre.
