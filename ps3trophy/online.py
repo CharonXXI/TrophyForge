@@ -33,11 +33,11 @@ def clean_title(t: str) -> str:
     return re.sub(r"\s+", " ", t).strip(" -:")
 
 
-def search_url(site: str, title: str, external: bool) -> str:
+def search_url(site: str, title: str, external: bool, console: str = "PS3") -> str:
     if site == "psnprofiles":
         return "https://psnprofiles.com/search/games?q=" + quote_plus(title)
     if external:  # la recherche PSTHC est un formulaire POST : en externe on passe par Google
-        return "https://www.google.com/search?q=" + quote_plus(f"site:psthc.fr {title} liste des trophées PS3")
+        return "https://www.google.com/search?q=" + quote_plus(f"site:psthc.fr {title} liste des trophées {console}")
     return "https://www.psthc.fr/"
 
 
@@ -45,6 +45,7 @@ class OnlineDialog(QDialog):
     def __init__(self, parent, ts):
         super().__init__(parent)
         self.ts = ts
+        self.console = getattr(ts, "console", "PS3")
         self.names = {t.id: t.name for t in ts.trophies if t.name}
         self.result_rarity: dict[int, float] = {}
         self.result_release: str | None = None
@@ -89,7 +90,7 @@ class OnlineDialog(QDialog):
         self.watch.fileChanged.connect(self._file_changed)
         self.browser_ok = True  # WebKit sur macOS, WebView2/WebEngine ailleurs ; repli copier-coller s'il échoue
         hint = ("1) « Rechercher » ouvre le navigateur du tool dans une fenêtre à part.\n"
-                "2) Clique sur le bon jeu (version PS3) : la liste des trophées est lue automatiquement ici.\n"
+                f"2) Clique sur le bon jeu (version {self.console}) : la liste des trophées est lue automatiquement ici.\n"
                 "   Sur PSTHC, le guide est ouvert ensuite tout seul pour repérer les trophées online / impossibles.\n"
                 f"Secours : « Ouvrir dans mon navigateur », puis sur la page des trophées {tfp.MOD}+A, {tfp.MOD}+C "
                 "et « Coller la page copiée ».")
@@ -166,7 +167,7 @@ class OnlineDialog(QDialog):
         if t.lower().startswith("http"):
             return t  # lien collé directement (ex. page d'un joueur sur PSNProfiles)
         site = "psthc" if self._site() == "auto" else self._site()
-        return search_url(site, t, external)
+        return search_url(site, t, external, self.console)
 
     def search(self):
         title = self.q.text().strip()
@@ -192,9 +193,9 @@ class OnlineDialog(QDialog):
         self.proc.setProcessChannelMode(QProcess.MergedChannels)
         self.proc.finished.connect(self._proc_done)
         self.proc.start(sys.executable, args)
-        self.status.setText("Navigateur ouvert : clique sur le bon jeu (version PS3)…"
+        self.status.setText(f"Navigateur ouvert : clique sur le bon jeu (version {self.console})…"
                             + ("\nÉtape 1 : PSTHC (vérification). Après le guide, PSNProfiles s'ouvre : "
-                               "clique à nouveau sur le jeu (version PS3)." if self._site() == "auto" else ""))
+                               f"clique à nouveau sur le jeu (version {self.console})." if self._site() == "auto" else ""))
 
     def _proc_done(self, code, status):
         logtxt = bytes(self.proc.readAll()).decode(errors="replace")[-2000:] if self.proc else ""
