@@ -122,23 +122,46 @@ def _journal_path(folder: str) -> str:
     return os.path.join(os.path.dirname(folder), f".{os.path.basename(folder)}.tf-publication.json")
 
 
+def _sha(path: str) -> str:
+    import hashlib
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def pending_publication(folder: str) -> bool:
+    """Un enregistrement de ce set a-t-il été interrompu (journal présent, reprise pas encore faite) ?"""
+    return os.path.exists(_journal_path(folder))
+
+
 def _publish(folder: str, stage: str, files: list[str]) -> None:
     """Remplace les fichiers du set par ceux du dossier de travail. Les originaux sont d'abord mis de côté
-    dans le dossier de travail et un journal est écrit : une interruption reste toujours récupérable."""
+    (copies VÉRIFIÉES) dans le dossier de travail et un journal est écrit : une interruption reste toujours
+    récupérable. Si la remise en état immédiate échoue, journal et copies sont conservés pour recover()."""
     keep = os.path.join(stage, "_originaux")
     os.mkdir(keep)
+    sums = {}
     for f in files:
         shutil.copy2(os.path.join(folder, f), keep)
+        sums[f] = _sha(os.path.join(folder, f))
+        if _sha(os.path.join(keep, f)) != sums[f]:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise TrophyError(f"Copie de sécurité de {f} incorrecte : rien n'a été modifié.")
     order = [f for f in files if f != "PARAM.PFD"] + [f for f in files if f == "PARAM.PFD"]
     journal = _journal_path(folder)
     with open(journal + ".tmp", "w", encoding="utf-8") as j:
-        json.dump({"dossier": os.path.basename(folder), "travail": os.path.basename(stage), "fichiers": order}, j)
+        json.dump({"dossier": os.path.basename(folder), "travail": os.path.basename(stage), "fichiers": order,
+                   "sha256": sums}, j)
     os.replace(journal + ".tmp", journal)
     try:
         for f in order:
             os.replace(os.path.join(stage, f), os.path.join(folder, f))
-    except BaseException:
-        _restore(folder, keep, order)
+    except BaseException as e:
+        try:
+            _restore(folder, keep, order, sums)
+        except Exception:  # (un arrêt réel du processus ne passe pas ici : c'est recover() qui reprendra)
+            raise TrophyError(f"Enregistrement interrompu ({e}) et remise en état impossible pour l'instant. "
+                              f"Rien n'est perdu : la reprise sera retentée à la prochaine ouverture du jeu "
+                              f"(copies dans {stage}).") from e
         os.remove(journal)
         shutil.rmtree(stage, ignore_errors=True)
         raise
@@ -146,18 +169,31 @@ def _publish(folder: str, stage: str, files: list[str]) -> None:
     shutil.rmtree(stage, ignore_errors=True)
 
 
-def _restore(folder: str, keep: str, files: list[str]) -> None:
+def _restore(folder: str, keep: str, files: list[str], sums: dict | None = None) -> None:
+    """Remet les originaux. Vérifie AVANT de toucher au set que toutes les copies attendues sont là (et
+    intactes si leurs empreintes sont connues), puis APRÈS que chaque fichier remis est identique à sa copie.
+    Lève TrophyError sinon : l'appelant conserve alors journal et copies."""
+    missing = [f for f in files if not os.path.isfile(os.path.join(keep, f))]
+    if missing:
+        raise TrophyError("Copies d'origine manquantes : " + ", ".join(missing))
+    if sums:
+        bad = [f for f in files if f in sums and _sha(os.path.join(keep, f)) != sums[f]]
+        if bad:
+            raise TrophyError("Copies d'origine altérées : " + ", ".join(bad))
     for f in files:
-        src = os.path.join(keep, f)
-        if os.path.exists(src):
-            tmp = os.path.join(folder, f + ".tf-restauration")
-            shutil.copy2(src, tmp)
-            os.replace(tmp, os.path.join(folder, f))
+        tmp = os.path.join(folder, f + ".tf-restauration")
+        shutil.copy2(os.path.join(keep, f), tmp)
+        os.replace(tmp, os.path.join(folder, f))
+    wrong = [f for f in files if _sha(os.path.join(folder, f)) != _sha(os.path.join(keep, f))]
+    if wrong:
+        raise TrophyError("Remise en état incomplète : " + ", ".join(wrong))
 
 
 def recover(folder: str) -> list[str]:
     """Reprise après un arrêt brutal pendant une publication : remet les fichiers d'origine (état cohérent
-    d'avant l'enregistrement) et efface le journal. Renvoie la liste des fichiers remis ([] si rien à faire)."""
+    d'avant l'enregistrement) et efface le journal. Renvoie la liste des fichiers remis ([] si rien à faire).
+    Si une copie manque ou ne correspond pas, lève TrophyError SANS rien effacer (journal et copies gardés) :
+    la reprise pourra être retentée une fois le problème réglé."""
     journal = _journal_path(folder)
     if not os.path.exists(journal):
         return []
@@ -165,10 +201,12 @@ def recover(folder: str) -> list[str]:
         info = json.load(j)
     stage = os.path.join(os.path.dirname(os.path.abspath(folder)), info["travail"])
     keep = os.path.join(stage, "_originaux")
-    if not os.path.isdir(keep):
-        raise TrophyError(f"Publication interrompue, mais les originaux sont introuvables ({keep}). "
-                          "Utilise la copie de « _sauvegardes_trophees ».")
-    _restore(folder, keep, info["fichiers"])
+    try:
+        _restore(folder, keep, info["fichiers"], info.get("sha256"))
+    except TrophyError as e:
+        raise TrophyError(f"Un enregistrement précédent a été interrompu et la remise en état est impossible : {e}. "
+                          f"Rien n'a été effacé (journal : {journal}). Restaure les fichiers manquants dans "
+                          f"{keep}, ou utilise la copie de « _sauvegardes_trophees », puis rouvre le jeu.") from e
     os.remove(journal)
     shutil.rmtree(stage, ignore_errors=True)
     return list(info["fichiers"])

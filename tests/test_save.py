@@ -115,25 +115,7 @@ def test_arret_brutal_repris_au_chargement(setdir, monkeypatch):
     from ps3trophy import trophyset as T
     from ps3trophy.pfd import PFD
     avant = _digest(setdir)
-    ts = T.TrophySet.load(setdir)
-    _modify(ts)
-    real = os.replace
-    n = {"i": 0}
-
-    class Coupure(BaseException):
-        pass
-
-    def coupe(src, dst):
-        if os.path.dirname(os.path.abspath(dst)) == os.path.abspath(setdir) and "tf-travail" in src:
-            n["i"] += 1
-            if n["i"] == 2:
-                raise Coupure()
-        return real(src, dst)
-    monkeypatch.setattr(T.os, "replace", coupe)
-    monkeypatch.setattr(T, "_restore", lambda *a: (_ for _ in ()).throw(Coupure()))  # le processus « meurt »
-    with pytest.raises(Coupure):
-        ts.save(backup=False)
-    monkeypatch.undo()
+    _crash_mid_publish(T, setdir, monkeypatch)
     assert _digest(setdir) != avant and _traces(setdir)  # état mélangé + journal présent
     again = T.TrophySet.load(setdir)
     assert again.recovered and _digest(setdir) == avant and _traces(setdir) == []
@@ -166,3 +148,88 @@ def test_signature_sfo_deja_cassee(setdir):
     ts = TrophySet.load(setdir)
     ts.save(backup=False)
     assert all(PFD(setdir).verify().values())
+
+
+def _crash_mid_publish(T, setdir, monkeypatch):
+    """Arrêt brutal au 2e remplacement, sans remise en état : laisse un état mélangé + journal."""
+    ts = T.TrophySet.load(setdir)
+    _modify(ts)
+    real = os.replace
+    n = {"i": 0}
+
+    class Coupure(BaseException):
+        pass
+
+    def coupe(src, dst):
+        if os.path.dirname(os.path.abspath(dst)) == os.path.abspath(setdir) and "tf-travail" in src:
+            n["i"] += 1
+            if n["i"] == 2:
+                raise Coupure()
+        return real(src, dst)
+    monkeypatch.setattr(T.os, "replace", coupe)
+    monkeypatch.setattr(T, "_restore", lambda *a, **k: (_ for _ in ()).throw(Coupure()))
+    with pytest.raises(Coupure):
+        ts.save(backup=False)
+    monkeypatch.undo()
+
+
+def test_reprise_avec_copie_manquante_ne_detruit_rien(setdir, monkeypatch, tmp_path):
+    """Cas de Codex (004) : une copie d'origine a disparu avant la réouverture. Attendu : erreur explicite,
+    journal et copies conservés ; une fois la copie remise, la réouverture suivante restaure l'état initial."""
+    from ps3trophy import trophyset as T
+    from ps3trophy.pfd import PFD
+    avant = _digest(setdir)
+    _crash_mid_publish(T, setdir, monkeypatch)
+    parent = os.path.dirname(setdir)
+    stage = [n for n in os.listdir(parent) if "tf-travail" in n][0]
+    keep = os.path.join(parent, stage, "_originaux")
+    cache = str(tmp_path / "TROPUSR.DAT.mis_de_cote")
+    shutil.move(os.path.join(keep, "TROPUSR.DAT"), cache)
+    with pytest.raises(T.TrophyError, match="manquantes"):
+        T.TrophySet.load(setdir)
+    assert T.pending_publication(setdir) and os.path.isdir(keep)  # rien d'effacé
+    shutil.move(cache, os.path.join(keep, "TROPUSR.DAT"))
+    again = T.TrophySet.load(setdir)
+    assert again.recovered and _digest(setdir) == avant and _traces(setdir) == []
+    assert all(PFD(setdir).verify().values())
+
+
+def test_reprise_avec_copie_alteree_ne_detruit_rien(setdir, monkeypatch):
+    from ps3trophy import trophyset as T
+    _crash_mid_publish(T, setdir, monkeypatch)
+    parent = os.path.dirname(setdir)
+    keep = os.path.join(parent, [n for n in os.listdir(parent) if "tf-travail" in n][0], "_originaux")
+    with open(os.path.join(keep, "PARAM.SFO"), "ab") as f:
+        f.write(b"!")
+    with pytest.raises(T.TrophyError, match="altérées"):
+        T.TrophySet.load(setdir)
+    assert T.pending_publication(setdir)
+
+
+def test_remise_immediate_impossible_garde_journal_et_copies(setdir, monkeypatch):
+    """Branche de remise en état immédiate de _publish : si elle échoue (copie manquante), le journal et les
+    copies restent, l'erreur le dit, et la réouverture (copie remise) restaure l'état initial."""
+    from ps3trophy import trophyset as T
+    from ps3trophy.pfd import PFD
+    avant = _digest(setdir)
+    ts = T.TrophySet.load(setdir)
+    _modify(ts)
+    real = os.replace
+    state = {"i": 0, "keep": None}
+
+    def flaky(src, dst):
+        if os.path.dirname(os.path.abspath(dst)) == os.path.abspath(setdir) and "tf-travail" in src:
+            state["i"] += 1
+            if state["i"] == 2:
+                state["keep"] = os.path.join(os.path.dirname(src), "_originaux")
+                os.rename(os.path.join(state["keep"], "TROPTRNS.DAT"), os.path.join(state["keep"], "x"))
+                raise OSError("disque plein simulé")
+        return real(src, dst)
+    monkeypatch.setattr(T.os, "replace", flaky)
+    with pytest.raises(T.TrophyError, match="remise en état impossible"):
+        ts.save(backup=False)
+    monkeypatch.undo()
+    assert T.pending_publication(setdir) and os.path.isdir(state["keep"])
+    os.rename(os.path.join(state["keep"], "x"), os.path.join(state["keep"], "TROPTRNS.DAT"))
+    again = T.TrophySet.load(setdir)
+    assert again.recovered and _digest(setdir) == avant and all(PFD(setdir).verify().values())

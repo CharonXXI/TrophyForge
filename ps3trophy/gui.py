@@ -1838,6 +1838,13 @@ class FTPDialog(QDialog):
         if not prof or not todo:
             QMessageBox.information(self, APP_NAME, "Connecte-toi et coche au moins un jeu.")
             return False
+        from .trophyset import pending_publication
+        pending = [os.path.basename(p) for p in todo if pending_publication(p)]
+        if pending:  # un enregistrement interrompu : le set local n'est pas dans un état sûr
+            QMessageBox.warning(self, APP_NAME, "Enregistrement interrompu en attente de reprise pour : "
+                                + ", ".join(pending) + "\nOuvre ce(s) jeu(x) dans Trophy Forge (la remise en état "
+                                "se fait à l'ouverture), puis relance l'envoi. Rien n'a été envoyé.")
+            return False
         bad = []
         for p in todo:
             if not all(PFD(p).verify().values()):
@@ -1894,19 +1901,42 @@ class FTPDialog(QDialog):
                         self.settings.setValue("user", prof)
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         backup_root = os.path.join(os.path.dirname(self.local_root.text()), "_sauvegardes_ps3", stamp)
+        current = {"jeu": None, "copie": None, "etape": "connexion"}
         try:
             with self._ftp() as f:
+                # liste RELUE sur la console juste avant l'envoi (la liste affichée peut être ancienne) ;
+                # si on ne peut pas la lire, l'état est inconnu : on n'envoie rien
+                current["etape"] = "lecture de la liste des jeux sur la PS3"
+                on_ps3 = set(f.trophy_sets(prof))
                 for k, p in enumerate(todo):
                     n = os.path.basename(p)
-                    if n in self.remote_sets:  # copie de sécurité de ce qui est sur la console
+                    current.update(jeu=n, copie=None, etape="copie de sécurité depuis la PS3")
+                    if n in on_ps3:  # copie de sécurité de ce qui est sur la console, VÉRIFIÉE avant d'écraser
                         self._say(f"[{k + 1}/{len(todo)}] Sauvegarde de {n} depuis la PS3…")
-                        f.download_set(prof, n, backup_root)
+                        got = f.download_set(prof, n, backup_root)
+                        if not all(os.path.isfile(os.path.join(got, x)) for x in ("TROPUSR.DAT", "PARAM.PFD")):
+                            raise RuntimeError(f"copie de sécurité de {n} incomplète : envoi annulé pour ce jeu")
+                        current["copie"] = got
+                    current["etape"] = "envoi"
                     self._say(f"[{k + 1}/{len(todo)}] Envoi de {n}…")
                     f.upload_set(p, prof)
+                current.update(jeu=None, etape="inscription dans l'index")
                 self._say("Inscription des listes dans l'index de la console (_TROPSYS_)…")
                 added = self._register_sets(f, prof, [os.path.basename(p) for p in todo], backup_root)
         except Exception as e:
-            QMessageBox.critical(self, APP_NAME, f"Erreur pendant l'envoi : {e}")
+            n = current["jeu"]
+            if current["etape"] == "envoi" and n:
+                etat = (f"Le set {n} sur la PS3 peut être à moitié envoyé. Copie de ce qu'il y avait avant sur la "
+                        f"PS3 : {current['copie']}\n(à renvoyer tel quel si besoin)." if current["copie"] else
+                        f"Le set {n} n'existait pas sur la PS3 avant l'envoi : aucune copie à restaurer ; "
+                        "relance simplement l'envoi.")
+            elif n:
+                etat = f"Rien n'a été envoyé pour {n} (étape : {current['etape']})."
+            else:
+                etat = f"Étape : {current['etape']}."
+            QMessageBox.critical(self, APP_NAME, f"Erreur pendant l'envoi : {e}\n\n{etat}"
+                                 + (f"\n\nCopies de sécurité de cette session : {backup_root}"
+                                    if os.path.isdir(backup_root) else ""))
             return
         self._load_remote()
         msg = (f"{len(todo)} jeu(x) envoyé(s) sur le profil {prof}.\n"
