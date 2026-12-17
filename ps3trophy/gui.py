@@ -1234,7 +1234,8 @@ class MyGamesTab(QWidget):
         self.tree.setSortingEnabled(False)
         self.tree.clear()
         names = set(self.dlg.remote_sets) | {n for n in os.listdir(d["trophees"])
-                                              if os.path.isfile(os.path.join(d["trophees"], n, "TROPUSR.DAT"))}
+                                              if not n.startswith((".", "_"))  # dossiers de travail, sauvegardes
+                                              and os.path.isfile(os.path.join(d["trophees"], n, "TROPUSR.DAT"))}
         for n in sorted(names):
             p = os.path.join(d["trophees"], n)
             if not os.path.isdir(p):
@@ -2316,6 +2317,11 @@ class MainAPP(QMainWindow):
         except Exception as e:
             QMessageBox.warning(self, APP_NAME, f"Impossible d'ouvrir ce dossier :\n{e}")
             return
+        if getattr(self.ts, "recovered", None):
+            QMessageBox.information(self, APP_NAME, "Un enregistrement précédent de ce jeu avait été interrompu "
+                                    "(arrêt brutal). Les fichiers d'avant cet enregistrement ont été remis en place : "
+                                    "le set est cohérent, mais les dernières modifications non enregistrées sont "
+                                    "perdues.\n\nFichiers remis : " + ", ".join(self.ts.recovered))
         self.settings.setValue("last_dir", os.path.dirname(path))
         synced = [t.time for t in self.ts.trophies if t.synced and t.time]
         if synced:
@@ -2338,7 +2344,9 @@ class MainAPP(QMainWindow):
             self.ts = TrophySet.load(self.ts.folder)
             ok = all(PFD(self.ts.folder).verify().values())
         except Exception as e:
-            QMessageBox.critical(self, APP_NAME, f"Erreur à l'enregistrement :\n{e}")
+            QMessageBox.critical(self, APP_NAME, f"Erreur à l'enregistrement :\n{e}\n\nLe set sur le disque n'a pas "
+                                 "été modifié (ou a été remis dans son état d'avant). Tes modifications sont toujours "
+                                 "affichées : tu peux réessayer.")
             return
         self.edited = False
         self.refresh()

@@ -12,6 +12,8 @@ import datetime as dt
 import os
 import re
 import shutil
+import tempfile
+import json
 import struct
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -115,6 +117,63 @@ def _records(data: bytes) -> dict[int, tuple[int, int, int]]:
     return out
 
 
+def _journal_path(folder: str) -> str:
+    folder = os.path.abspath(folder)
+    return os.path.join(os.path.dirname(folder), f".{os.path.basename(folder)}.tf-publication.json")
+
+
+def _publish(folder: str, stage: str, files: list[str]) -> None:
+    """Remplace les fichiers du set par ceux du dossier de travail. Les originaux sont d'abord mis de côté
+    dans le dossier de travail et un journal est écrit : une interruption reste toujours récupérable."""
+    keep = os.path.join(stage, "_originaux")
+    os.mkdir(keep)
+    for f in files:
+        shutil.copy2(os.path.join(folder, f), keep)
+    order = [f for f in files if f != "PARAM.PFD"] + [f for f in files if f == "PARAM.PFD"]
+    journal = _journal_path(folder)
+    with open(journal + ".tmp", "w", encoding="utf-8") as j:
+        json.dump({"dossier": os.path.basename(folder), "travail": os.path.basename(stage), "fichiers": order}, j)
+    os.replace(journal + ".tmp", journal)
+    try:
+        for f in order:
+            os.replace(os.path.join(stage, f), os.path.join(folder, f))
+    except BaseException:
+        _restore(folder, keep, order)
+        os.remove(journal)
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    os.remove(journal)
+    shutil.rmtree(stage, ignore_errors=True)
+
+
+def _restore(folder: str, keep: str, files: list[str]) -> None:
+    for f in files:
+        src = os.path.join(keep, f)
+        if os.path.exists(src):
+            tmp = os.path.join(folder, f + ".tf-restauration")
+            shutil.copy2(src, tmp)
+            os.replace(tmp, os.path.join(folder, f))
+
+
+def recover(folder: str) -> list[str]:
+    """Reprise après un arrêt brutal pendant une publication : remet les fichiers d'origine (état cohérent
+    d'avant l'enregistrement) et efface le journal. Renvoie la liste des fichiers remis ([] si rien à faire)."""
+    journal = _journal_path(folder)
+    if not os.path.exists(journal):
+        return []
+    with open(journal, encoding="utf-8") as j:
+        info = json.load(j)
+    stage = os.path.join(os.path.dirname(os.path.abspath(folder)), info["travail"])
+    keep = os.path.join(stage, "_originaux")
+    if not os.path.isdir(keep):
+        raise TrophyError(f"Publication interrompue, mais les originaux sont introuvables ({keep}). "
+                          "Utilise la copie de « _sauvegardes_trophees ».")
+    _restore(folder, keep, info["fichiers"])
+    os.remove(journal)
+    shutil.rmtree(stage, ignore_errors=True)
+    return list(info["fichiers"])
+
+
 @dataclass
 class TrophySet:
     folder: str
@@ -127,7 +186,9 @@ class TrophySet:
     # ------------------------------------------------------------------ load
     @classmethod
     def load(cls, folder: str) -> "TrophySet":
+        recovered = recover(folder)  # arrêt brutal pendant un enregistrement précédent : remise en état
         s = cls(folder)
+        s.recovered = recovered
         s._pfd = PFD(folder)
         conf = _xml_from_sfm(os.path.join(folder, "TROPCONF.SFM"))
         names = {}
@@ -345,23 +406,71 @@ class TrophySet:
         d[o3 + 20:o3 + 24] = struct.pack(">i", len(entries) + 1)
         d[o3 + 24:o3 + 28] = struct.pack(">i", synced + 1)
 
+    SET_FILES = ("TROPUSR.DAT", "TROPTRNS.DAT", "PARAM.PFD", "PARAM.SFO", "TROPCONF.SFM", "TROP.SFM")
+
+    def _backup(self) -> str:
+        """Copie de sécurité à côté du dossier (jamais dedans, pour ne pas la recopier sur la PS3).
+        Nom réservé de façon exclusive : deux sauvegardes dans la même seconde ne se gênent pas."""
+        folder = os.path.abspath(self.folder)
+        root = os.path.join(os.path.dirname(folder), "_sauvegardes_trophees")
+        os.makedirs(root, exist_ok=True)
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        base = os.path.join(root, f"{os.path.basename(folder)}_{stamp}")
+        n = 1
+        while True:
+            bdir = base if n == 1 else f"{base}_{n}"
+            try:
+                os.mkdir(bdir)  # échoue si le nom existe déjà : réservation exclusive
+                break
+            except FileExistsError:
+                n += 1
+        for f in self.SET_FILES:
+            if os.path.exists(os.path.join(self.folder, f)):
+                shutil.copy2(os.path.join(self.folder, f), bdir)
+        return bdir
+
     def save(self, backup: bool = True) -> str | None:
-        bdir = None
-        if backup:
-            stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-            # à côté du dossier (jamais dedans, pour ne pas le recopier sur la PS3)
-            folder = os.path.abspath(self.folder)
-            bdir = os.path.join(os.path.dirname(folder), "_sauvegardes_trophees",
-                                f"{os.path.basename(folder)}_{stamp}")
-            os.makedirs(bdir)
-            for f in ("TROPUSR.DAT", "TROPTRNS.DAT", "PARAM.PFD", "PARAM.SFO", "TROPCONF.SFM", "TROP.SFM"):
-                if os.path.exists(os.path.join(self.folder, f)):
-                    shutil.copy2(os.path.join(self.folder, f), bdir)
+        """Écrit le set de façon sûre :
+        1. sauvegarde (facultative) ;
+        2. TOUS les fichiers sont préparés et signés dans un dossier de travail à côté du set, puis la
+           signature est vérifiée — le set d'origine n'est pas touché tant que tout n'est pas prêt ;
+        3. publication : un journal est écrit, les fichiers remplacent les originaux (PARAM.PFD en dernier),
+           puis le journal est effacé. En cas d'erreur pendant la publication, les originaux sont remis.
+           Après un arrêt brutal, le prochain TrophySet.load() termine la remise en état (voir recover)."""
+        bdir = self._backup() if backup else None
+        folder = os.path.abspath(self.folder)
+        parent = os.path.dirname(folder)
+        stage = tempfile.mkdtemp(prefix=f".{os.path.basename(folder)}.tf-travail-", dir=parent)
+        present = [f for f in self.SET_FILES if os.path.exists(os.path.join(folder, f))]
+        orig_folder, orig_pfd = self.folder, self._pfd
+        try:
+            for f in present:
+                shutil.copy2(os.path.join(folder, f), stage)
+            self.folder = stage
+            self._pfd = PFD(stage)
+            self._write_files(stage)
+            checks = PFD(stage).verify()
+            bad = [k for k, ok in checks.items() if not ok]
+            if bad:
+                raise TrophyError("Signature incorrecte après préparation, rien n'a été modifié : " + ", ".join(bad))
+        except BaseException:
+            self.folder, self._pfd = orig_folder, orig_pfd
+            shutil.rmtree(stage, ignore_errors=True)
+            raise
+        self.folder = orig_folder
+        _publish(folder, stage, present)
+        self._pfd = PFD(folder)
+        self._new_user_id = None
+        self._new_texts = {}
+        return bdir
+
+    def _write_files(self, where: str) -> None:
+        """Écrit tous les fichiers modifiés dans `where` (le dossier de travail) et les signe."""
         signed = ["TROPUSR.DAT", "TROPTRNS.DAT"]
         texts = getattr(self, "_new_texts", None)
         if texts:
             for f in ("TROPCONF.SFM", "TROP.SFM"):
-                p = os.path.join(self.folder, f)
+                p = os.path.join(where, f)
                 if os.path.exists(p):
                     new = rewrite_sfm_texts(open(p, "rb").read(), texts)
                     with open(p, "wb") as fh:
@@ -374,15 +483,12 @@ class TrophySet:
             self._write_account()
         self._write_usr()
         self._write_trns()
-        with open(os.path.join(self.folder, "TROPUSR.DAT"), "wb") as f:
+        with open(os.path.join(where, "TROPUSR.DAT"), "wb") as f:
             f.write(self._usr)
         trns = bytes(self._trns)
         if self._trns_encrypted:
             trns = self._pfd.encrypt_bytes("TROPTRNS.DAT", trns)
-        with open(os.path.join(self.folder, "TROPTRNS.DAT"), "wb") as f:
+        with open(os.path.join(where, "TROPTRNS.DAT"), "wb") as f:
             f.write(trns)
         self._pfd.resign(files=signed, sfo_user_id=new_uid)
         self._pfd.save()
-        self._new_user_id = None
-        self._new_texts = {}
-        return bdir
